@@ -1,0 +1,15 @@
+# Ambienti virtuali Python
+.venv/
+venv/
+env/
+.env/
+
+# File temporanei Python e cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# File di sistema
+.DS_Store
+Thumbs.db
