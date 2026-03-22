@@ -593,16 +593,28 @@ st.set_page_config(page_title="SEGNALI DI INVESTIMENTO", layout="wide")
 USERS_FILE = "users.json"
 
 def load_users():
+    # Hash for '1234' is '03ac674216f3e15c761ee1a5e255f067953623c8b388b4459e13f978d7c846f4'
+    default_hash = hashlib.sha256("1234".encode()).hexdigest()
     if not os.path.exists(USERS_FILE):
-        default_users = {"supervisore": {"password": "", "image_base64": ""}}
+        default_users = {"Admin": {"password": default_hash, "image_base64": ""}}
         with open(USERS_FILE, "w") as f:
             json.dump(default_users, f)
         return default_users
     try:
         with open(USERS_FILE, "r") as f:
-            return json.load(f)
+            users_dict = json.load(f)
+            # Migrate supervisore to Admin
+            if "supervisore" in users_dict:
+                users_dict["Admin"] = users_dict.pop("supervisore")
+                save_users(users_dict)
+                
+            # Ensure Admin has a password if it was previously empty
+            if "Admin" in users_dict and users_dict["Admin"].get("password") == "":
+                users_dict["Admin"]["password"] = default_hash
+                save_users(users_dict)
+            return users_dict
     except:
-        return {"supervisore": {"password": "", "image_base64": ""}}
+        return {"Admin": {"password": default_hash, "image_base64": ""}}
 
 def save_users(users_dict):
     with open(USERS_FILE, "w") as f:
@@ -670,25 +682,37 @@ if bg_img:
         unsafe_allow_html=True
     )
 
+# Hide Streamlit toolbar (GitHub/Deploy icons) for non-supervisors
+if st.session_state.get("logged_in_user") != "Admin":
+    st.markdown(
+        """
+        <style>
+        /* Hide right-side toolbar and Deploy without breaking sidebar toggle */
+        [data-testid="stToolbar"] {visibility: hidden !important; pointer-events: none !important;}
+        .stDeployButton {display: none !important;}
+        #MainMenu {display: none !important;}
+        footer {display: none !important;}
+        
+        /* Force chevron button (sidebar toggle) to remain visible */
+        [data-testid="collapsedControl"] {visibility: visible !important; pointer-events: auto !important;}
+        button[kind="header"] {visibility: visible !important; pointer-events: auto !important;}
+        </style>
+        """,
+        unsafe_allow_html=True
+    )
+
 # Process actions from clickable icons
 if "action" in query_params:
     action = query_params["action"]
     if action == "login":
         req_user = query_params.get("user")
         if req_user and req_user in st.session_state["users"]:
-            if req_user == "supervisore":
-                st.session_state["logged_in_user"] = req_user
-                st.session_state["login_step"] = "select_profile"
-                st.query_params["logged_in"] = req_user
-                if "action" in st.query_params: del st.query_params["action"]
-                if "user" in st.query_params: del st.query_params["user"]
-                st.rerun()
-            else:
-                st.session_state["selected_profile"] = req_user
-                st.session_state["login_step"] = "enter_password"
-                if "action" in st.query_params: del st.query_params["action"]
-                if "user" in st.query_params: del st.query_params["user"]
-                st.rerun()
+            # Supervisore ora richiede password come tutti
+            st.session_state["selected_profile"] = req_user
+            st.session_state["login_step"] = "enter_password"
+            if "action" in st.query_params: del st.query_params["action"]
+            if "user" in st.query_params: del st.query_params["user"]
+            st.rerun()
     elif action == "signup":
         st.session_state["login_step"] = "signup"
         if "action" in st.query_params: del st.query_params["action"]
@@ -732,16 +756,55 @@ if not st.session_state["logged_in_user"]:
             border-color: #94a3b8 !important;
             color: #94a3b8 !important;
         }
-        /* Make sure the text is large enough and looks clickable */
+        .add-pic:hover {
+            border-color: #94a3b8 !important;
+            color: #94a3b8 !important;
+        }
+        .login-title {
+            text-align: center; 
+            font-size: 3.5rem; 
+            font-weight: 800; 
+            margin-top: 4rem; 
+            margin-bottom: 0;
+        }
+        .login-subtitle {
+            text-align: center; 
+            font-size: 1.2rem; 
+            color: #94a3b8; 
+            margin-bottom: 3rem;
+        }
+        @media (max-width: 768px) {
+            .profile-pic {
+                width: 90px;
+                height: 90px;
+                font-size: 2.5rem;
+                border-radius: 15px;
+            }
+            .add-pic {
+                font-size: 3rem !important;
+            }
+            .login-title {
+                font-size: 2.2rem;
+                margin-top: 2rem;
+            }
+            .login-subtitle {
+                font-size: 1rem;
+                margin-bottom: 1.5rem;
+            }
+        }
         </style>
         """, unsafe_allow_html=True
     )
 
     if st.session_state["login_step"] == "select_profile":
-        st.markdown("<h1 style='text-align: center; font-size: 3.5rem; font-weight: 800; margin-top: 4rem; margin-bottom: 0;'>Chi sta investendo?</h1>", unsafe_allow_html=True)
-        st.markdown("<p style='text-align: center; font-size: 1.2rem; color: #94a3b8; margin-bottom: 3rem;'>Seleziona il tuo profilo per accedere all'area segnali</p>", unsafe_allow_html=True)
+        st.markdown("<h1 class='login-title'>Chi sta investendo?</h1>", unsafe_allow_html=True)
+        st.markdown("<p class='login-subtitle'>Seleziona il tuo profilo per accedere all'area segnali</p>", unsafe_allow_html=True)
 
         users = list(st.session_state["users"].keys())
+        # Force Admin to be always first
+        if "Admin" in users:
+            users.remove("Admin")
+            users.insert(0, "Admin")
         total_cards = len(users) + 1
         
         cols = st.columns([1] + [2]*total_cards + [1])
@@ -752,32 +815,26 @@ if not st.session_state["logged_in_user"]:
                 user_data = st.session_state["users"].get(user, {})
                 img_b64 = user_data.get("image_base64", "")
                 
+                link = f"?action=login&user={quote_plus(user)}"
+                
+                # Make the avatar clickable
                 if img_b64:
                     bg_style = f"background-image: url('data:image/jpeg;base64,{img_b64}'); color: transparent;"
+                    st.markdown(f'<a href="{link}" target="_self" style="text-decoration: none; display: block;"><div class="profile-pic" style="{bg_style}"></div></a>', unsafe_allow_html=True)
                 else:
                     bg_style = ""
-
-                # Make the avatar clickable
-                link = f"/?action=login&user={quote_plus(user)}"
-                st.markdown(f'<a href="{link}" target="_self" style="text-decoration: none;"><div class="profile-pic" style="{bg_style}">{initial if not img_b64 else ""}</div></a>', unsafe_allow_html=True)
+                    st.markdown(f'<a href="{link}" target="_self" style="text-decoration: none; display: block;"><div class="profile-pic" style="{bg_style}">{initial}</div></a>', unsafe_allow_html=True)
                 
                 if st.button(user, key=f"btn_{user}", use_container_width=True, type="tertiary"):
-                    if user == "supervisore":
-                        st.session_state["logged_in_user"] = user
-                        st.session_state["login_step"] = "select_profile"
-                        st.query_params["logged_in"] = user
-                        if "action" in st.query_params: del st.query_params["action"]
-                        if "user" in st.query_params: del st.query_params["user"]
-                        st.rerun()
-                    else:
-                        st.session_state["selected_profile"] = user
-                        st.session_state["login_step"] = "enter_password"
-                        if "action" in st.query_params: del st.query_params["action"]
-                        if "user" in st.query_params: del st.query_params["user"]
-                        st.rerun()
+                    # Supervisore ora richiede password come tutti
+                    st.session_state["selected_profile"] = user
+                    st.session_state["login_step"] = "enter_password"
+                    if "action" in st.query_params: del st.query_params["action"]
+                    if "user" in st.query_params: del st.query_params["user"]
+                    st.rerun()
                         
         with cols[len(users)+1]:
-            st.markdown(f'<a href="/?action=signup" target="_self" style="text-decoration: none;"><div class="profile-pic add-pic">+</div></a>', unsafe_allow_html=True)
+            st.markdown(f'<a href="?action=signup" target="_self" style="text-decoration: none;"><div class="profile-pic add-pic">+</div></a>', unsafe_allow_html=True)
             if st.button("Aggiungi", key="btn_add", use_container_width=True, type="tertiary"):
                 st.session_state["login_step"] = "signup"
                 if "action" in st.query_params: del st.query_params["action"]
@@ -785,8 +842,8 @@ if not st.session_state["logged_in_user"]:
 
     elif st.session_state["login_step"] == "enter_password":
         user = st.session_state["selected_profile"]
-        st.markdown(f"<h2 style='text-align: center; margin-top: 4rem;'>Bentornato, {user}</h2>", unsafe_allow_html=True)
-        st.markdown("<p style='text-align: center; color: #94a3b8; margin-bottom: 2rem;'>Inserisci la tua password per continuare</p>", unsafe_allow_html=True)
+        st.markdown(f"<h2 class='login-title'>Bentornato, {user}</h2>", unsafe_allow_html=True)
+        st.markdown("<p class='login-subtitle'>Inserisci la tua password per continuare</p>", unsafe_allow_html=True)
         
         _, c, _ = st.columns([1, 2, 1])
         with c:
@@ -808,8 +865,8 @@ if not st.session_state["logged_in_user"]:
                         st.error("Password errata.")
 
     elif st.session_state["login_step"] == "signup":
-        st.markdown("<h2 style='text-align: center; margin-top: 4rem;'>Nuovo Profilo</h2>", unsafe_allow_html=True)
-        st.markdown("<p style='text-align: center; color: #94a3b8; margin-bottom: 2rem;'>Crea un'utenza protetta da password</p>", unsafe_allow_html=True)
+        st.markdown("<h2 class='login-title'>Nuovo Profilo</h2>", unsafe_allow_html=True)
+        st.markdown("<p class='login-subtitle'>Crea un'utenza protetta da password</p>", unsafe_allow_html=True)
         
         _, c, _ = st.columns([1, 2, 1])
         with c:
@@ -828,7 +885,7 @@ if not st.session_state["logged_in_user"]:
                         st.error("Inserisci uno username.")
                     elif signup_user in st.session_state["users"]:
                         st.error("Username già in uso.")
-                    elif signup_user.lower() == "supervisore":
+                    elif signup_user.lower() == "admin":
                         st.error("Username non consentito.")
                     elif not signup_pwd:
                         st.error("Inserisci una password.")
@@ -871,6 +928,32 @@ st.markdown(
         margin-top: 4px;
         color: #16a34a;
     }
+    
+    /* Mobile Responsiveness for Main UI */
+    @media (max-width: 768px) {
+        .block-container {
+            padding-top: 2rem !important;
+            padding-left: 1rem !important;
+            padding-right: 1rem !important;
+            padding-bottom: 3rem !important;
+        }
+        .portfolio-sim-wrap [data-testid="stDataFrame"] * {
+            font-size: 0.70rem !important;
+        }
+        .portfolio-kpi {
+            padding: 8px 10px;
+            min-height: 65px;
+        }
+        .portfolio-kpi-label {
+            font-size: 0.65rem;
+        }
+        .portfolio-kpi-value {
+            font-size: 0.70rem;
+        }
+        .portfolio-kpi-delta {
+            font-size: 0.60rem;
+        }
+    }
     </style>
     """,
     unsafe_allow_html=True,
@@ -882,15 +965,30 @@ st.caption(
 )
 
 with st.sidebar:
-    st.markdown(f"**Utente:** `{st.session_state['logged_in_user']}`")
-    
+    # Mostra utente corrente e icona in alto
+    current_u = st.session_state["logged_in_user"]
+    if current_u:
+        u_data = st.session_state["users"].get(current_u, {})
+        u_b64 = u_data.get("image_base64", "")
+        
+        col_img, col_txt = st.columns([1, 3])
+        with col_img:
+            if u_b64:
+                st.markdown(f'<img src="data:image/jpeg;base64,{u_b64}" style="width: 45px; height: 45px; border-radius: 50%; object-fit: cover;">', unsafe_allow_html=True)
+            else:
+                st.markdown(f'<div style="width: 45px; height: 45px; border-radius: 50%; background-color: #1e293b; color: white; display: flex; align-items: center; justify-content: center; font-size: 1.5rem; font-weight: bold;">{current_u[0].upper()}</div>', unsafe_allow_html=True)
+        with col_txt:
+            st.markdown(f"**Utente connesso:**<br/>`{current_u}`", unsafe_allow_html=True)
+            
+        st.write("") # Spacer
+        
     if st.button("🚪 Logout", use_container_width=True):
         st.session_state["logged_in_user"] = None
         if "logged_in" in st.query_params:
             del st.query_params["logged_in"]
         st.rerun()
         
-    if st.session_state["logged_in_user"] != "supervisore":
+    if st.session_state["logged_in_user"] != "Admin":
         with st.expander("🔑 Cambia Password"):
             old_pwd = st.text_input("Vecchia Password", type="password")
             new_pwd = st.text_input("Nuova Password", type="password")
@@ -910,19 +1008,6 @@ with st.sidebar:
                     save_users(st.session_state["users"])
                     st.success("Password aggiornata con successo! Effettua il logout per testare.")
 
-        with st.expander("🖼️ Cambia Immagine Profilo"):
-            uploaded_file = st.file_uploader("Scegli un'immagine", type=["jpg", "jpeg", "png"])
-            if uploaded_file is not None:
-                if st.button("Salva Immagine", use_container_width=True):
-                    bytes_data = uploaded_file.getvalue()
-                    b64_encoded = base64.b64encode(bytes_data).decode()
-                    
-                    current_user = st.session_state["logged_in_user"]
-                    st.session_state["users"][current_user]["image_base64"] = b64_encoded
-                    save_users(st.session_state["users"])
-                    st.success("Immagine di profilo aggiornata correttamente!")
-                    st.rerun()
-
     st.divider()
 
     # Info button to show manual
@@ -934,13 +1019,13 @@ with st.sidebar:
     if st.button("ℹ️ Info & Manuale", use_container_width=True):
         show_manual()
         
-    if st.session_state["logged_in_user"] == "supervisore":
+    if st.session_state["logged_in_user"] == "Admin":
         @st.dialog("Checklist Attività", width="large")
         def show_checklist():
             st.markdown("### Gestione Attività Supervisore")
             
             # Initialize checklist in user dict if not present
-            user_data = st.session_state["users"]["supervisore"]
+            user_data = st.session_state["users"]["Admin"]
             if "checklist" not in user_data:
                 user_data["checklist"] = []
                 
